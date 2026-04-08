@@ -1,5 +1,4 @@
-def main():
-    print("Hello from voice-memos-exporter!")
+from voice_memos_exporter import main
 
 
 if __name__ == "__main__":
