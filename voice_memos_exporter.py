@@ -6,6 +6,7 @@ import shutil
 from datetime import datetime, timedelta
 import re
 import subprocess
+import time
 
 class VoiceMemosExporter:
     def __init__(self, root):
@@ -286,17 +287,17 @@ class VoiceMemosExporter:
 
         setfile_date = date_obj.strftime("%m/%d/%Y %H:%M:%S")
         subprocess.run(
-            ["SetFile", "-d", setfile_date, file_path],
+            ["SetFile", "-d", setfile_date, "-m", setfile_date, file_path],
             check=True,
-            capture_output=True,
-            text=True,
         )
-        subprocess.run(
-            ["SetFile", "-m", setfile_date, file_path],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
+
+    def refresh_export_progress(self, progress_window, force=False):
+        """Throttle progress dialog redraws to keep large exports responsive."""
+        now = time.monotonic()
+        last_refresh = getattr(self, "_last_progress_refresh", 0.0)
+        if force or (now - last_refresh) >= 0.1:
+            progress_window.update_idletasks()
+            self._last_progress_refresh = now
 
     def export_selected(self):
         if not self.selected_items:
@@ -327,6 +328,7 @@ class VoiceMemosExporter:
             
             exported_count = 0
             failed = []
+            self._last_progress_refresh = 0.0
             export_items = sorted(
                 self.selected_items,
                 key=lambda item: (
@@ -342,14 +344,14 @@ class VoiceMemosExporter:
                     progress_var.set(exported_count + len(failed))
                     progress_label.config(text=f"Processing recording {index} of {total_items}")
                     progress_detail_label.config(text="Skipping an item because its metadata is unavailable.")
-                    progress_window.update()
+                    self.refresh_export_progress(progress_window)
                     continue
 
                 title = recording['title']
                 date_obj = recording['date_obj']
                 progress_label.config(text=f"Exporting recording {index} of {total_items}")
                 progress_detail_label.config(text=title)
-                progress_window.update()
+                self.refresh_export_progress(progress_window)
 
                 try:
                     source_path = os.path.join(self.recordings_path, recording['path'])
@@ -366,7 +368,7 @@ class VoiceMemosExporter:
                             counter += 1
 
                         # Copy file and align timestamps to Voice Memos metadata
-                        shutil.copy2(source_path, dest_path)
+                        shutil.copyfile(source_path, dest_path)
                         self.set_export_file_dates(dest_path, date_obj)
                         exported_count += 1
                     else:
@@ -382,7 +384,7 @@ class VoiceMemosExporter:
                 progress_detail_label.config(
                     text=f"Exported: {exported_count}    Failed: {len(failed)}"
                 )
-                progress_window.update()
+                self.refresh_export_progress(progress_window, force=(index == total_items))
 
             progress_window.destroy()
 
