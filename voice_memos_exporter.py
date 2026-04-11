@@ -18,6 +18,7 @@ class VoiceMemosExporter:
         
         # Variables
         self.selected_items = set()
+        self.recording_lookup = {}
         self.db_path = os.path.expanduser("~/Library/Group Containers/group.com.apple.VoiceMemos.shared/Recordings/CloudRecordings.db")
         self.recordings_path = os.path.dirname(self.db_path)
         self.search_var = tk.StringVar()
@@ -150,11 +151,15 @@ class VoiceMemosExporter:
         search_term = self.search_var.get().lower()
         
         # Store current items that are checked
-        checked_items = {item for item in self.tree.get_children() 
-                       if self.tree.item(item)['values'][3] == '☑'}
+        checked_items = {
+            self.recording_lookup[item]['path']
+            for item in self.tree.get_children()
+            if self.tree.item(item)['values'][3] == '☑' and item in self.recording_lookup
+        }
         
         # Clear the tree view
         self.tree.delete(*self.tree.get_children())
+        self.recording_lookup.clear()
         
         # Reconnect to database and reload all items
         try:
@@ -184,7 +189,12 @@ class VoiceMemosExporter:
                        for value in [display_title, date_str, duration_str]):
                         # Insert with the appropriate checked state
                         check_mark = '☑' if path in checked_items else '☐'
-                        self.tree.insert('', 'end', values=(display_title, date_str, duration_str, check_mark))
+                        item_id = self.tree.insert('', 'end', values=(display_title, date_str, duration_str, check_mark))
+                        self.recording_lookup[item_id] = {
+                            'path': path,
+                            'date_obj': date_obj,
+                            'title': display_title,
+                        }
             
             conn.close()
             
@@ -210,6 +220,7 @@ class VoiceMemosExporter:
             # Clear existing items
             for item in self.tree.get_children():
                 self.tree.delete(item)
+            self.recording_lookup.clear()
             
             # Insert recordings into treeview
             for path, title, date, duration in cursor.fetchall():
@@ -225,7 +236,12 @@ class VoiceMemosExporter:
                     duration_str = f"{int(duration // 60)}:{int(duration % 60):02d}"
                     
                     # Insert into treeview
-                    self.tree.insert('', 'end', values=(display_title, date_str, duration_str, '☐'), tags=('unchecked',))
+                    item_id = self.tree.insert('', 'end', values=(display_title, date_str, duration_str, '☐'), tags=('unchecked',))
+                    self.recording_lookup[item_id] = {
+                        'path': path,
+                        'date_obj': date_obj,
+                        'title': display_title,
+                    }
             
             conn.close()
             
@@ -263,6 +279,25 @@ class VoiceMemosExporter:
         self.selected_items.clear()
         self.tree.selection_remove(*self.tree.get_children())
 
+    def set_export_file_dates(self, file_path, date_obj):
+        """Set the exported file timestamps to match the Voice Memo metadata date."""
+        unix_timestamp = date_obj.timestamp()
+        os.utime(file_path, (unix_timestamp, unix_timestamp))
+
+        setfile_date = date_obj.strftime("%m/%d/%Y %H:%M:%S")
+        subprocess.run(
+            ["SetFile", "-d", setfile_date, file_path],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        subprocess.run(
+            ["SetFile", "-m", setfile_date, file_path],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
     def export_selected(self):
         if not self.selected_items:
             messagebox.showwarning("No Selection", "Please select at least one recording to export.")
@@ -287,47 +322,37 @@ class VoiceMemosExporter:
             progress_bar = ttk.Progressbar(progress_window, variable=progress_var, maximum=len(self.selected_items))
             progress_bar.pack(pady=10, padx=20, fill=tk.X)
             
-            # Connect to database
-            conn = sqlite3.connect(self.db_path)
-            cursor = conn.cursor()
-            
             exported_count = 0
             failed = []
             for item in self.selected_items:
-                values = self.tree.item(item)['values']
-                title = values[0]
-                date_str = values[1]
+                recording = self.recording_lookup.get(item)
+                if not recording:
+                    failed.append(self.tree.item(item)['values'][0])
+                    progress_var.set(exported_count + len(failed))
+                    progress_window.update()
+                    continue
+
+                title = recording['title']
+                date_obj = recording['date_obj']
 
                 try:
-                    # Query the actual file path
-                    cursor.execute("""
-                        SELECT ZPATH
-                        FROM ZCLOUDRECORDING
-                        WHERE datetime(ZDATE + 978307200, 'unixepoch') = ?
-                        AND (ZENCRYPTEDTITLE = ? OR ZPATH LIKE ?)
-                    """, (date_str, title, f"%{os.path.basename(title)}%"))
-                    result = cursor.fetchone()
+                    source_path = os.path.join(self.recordings_path, recording['path'])
+                    if os.path.exists(source_path):
+                        # Create destination path with original filename
+                        _, ext = os.path.splitext(source_path)
+                        dest_path = os.path.join(export_dir, f"{title}{ext}")
 
-                    if result and result[0]:
-                        source_path = os.path.join(self.recordings_path, result[0])
-                        if os.path.exists(source_path):
-                            # Create destination path with original filename
-                            title = values[0]
-                            _, ext = os.path.splitext(source_path)
-                            dest_path = os.path.join(export_dir, f"{title}{ext}")
+                        # Handle duplicate filenames
+                        base, ext = os.path.splitext(dest_path)
+                        counter = 1
+                        while os.path.exists(dest_path):
+                            dest_path = f"{base}_{counter}{ext}"
+                            counter += 1
 
-                            # Handle duplicate filenames
-                            base, ext = os.path.splitext(dest_path)
-                            counter = 1
-                            while os.path.exists(dest_path):
-                                dest_path = f"{base}_{counter}{ext}"
-                                counter += 1
-
-                            # Copy file
-                            shutil.copy2(source_path, dest_path)
-                            exported_count += 1
-                        else:
-                            failed.append(title)
+                        # Copy file and align timestamps to Voice Memos metadata
+                        shutil.copy2(source_path, dest_path)
+                        self.set_export_file_dates(dest_path, date_obj)
+                        exported_count += 1
                     else:
                         failed.append(title)
                 except Exception:
@@ -337,7 +362,6 @@ class VoiceMemosExporter:
                 progress_var.set(exported_count + len(failed))
                 progress_window.update()
 
-            conn.close()
             progress_window.destroy()
 
             if failed:
@@ -350,8 +374,6 @@ class VoiceMemosExporter:
             else:
                 messagebox.showinfo("Export Complete", f"Successfully exported {exported_count} recordings to {export_dir}")
             
-        except sqlite3.Error as e:
-            messagebox.showerror("Database Error", f"Error accessing database: {str(e)}")
         except Exception as e:
             messagebox.showerror("Error", f"An error occurred during export: {str(e)}")
 
