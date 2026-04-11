@@ -3,7 +3,7 @@ from tkinter import ttk, filedialog, messagebox
 import sqlite3
 import os
 import shutil
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import re
 import subprocess
 import time
@@ -32,6 +32,12 @@ class VoiceMemosExporter:
         
         # Load recordings
         self.load_recordings()
+
+    def apple_timestamp_to_local_datetime(self, apple_timestamp):
+        """Convert Apple epoch seconds (2001-01-01 UTC) to local time."""
+        return (
+            datetime(2001, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=apple_timestamp)
+        ).astimezone()
 
     def open_security_preferences(self):
         """Open System Preferences at Security & Privacy > Privacy > Full Disk Access"""
@@ -178,8 +184,8 @@ class VoiceMemosExporter:
                     # Use title if available, otherwise use filename
                     display_title = title if title else os.path.splitext(os.path.basename(path))[0]
                     
-                    # Convert date
-                    date_obj = datetime(2001, 1, 1) + timedelta(seconds=date)
+                    # Convert Apple timestamp to local time
+                    date_obj = self.apple_timestamp_to_local_datetime(date)
                     date_str = date_obj.strftime("%Y-%m-%d %H:%M:%S")
                     
                     # Format duration
@@ -229,8 +235,8 @@ class VoiceMemosExporter:
                     # Use title if available, otherwise use filename
                     display_title = title if title else os.path.splitext(os.path.basename(path))[0]
                     
-                    # Convert date from Apple timestamp (seconds since 2001) to Python datetime
-                    date_obj = datetime(2001, 1, 1) + timedelta(seconds=date)
+                    # Convert Apple timestamp to local time
+                    date_obj = self.apple_timestamp_to_local_datetime(date)
                     date_str = date_obj.strftime("%Y-%m-%d %H:%M:%S")
                     
                     # Format duration
@@ -332,7 +338,9 @@ class VoiceMemosExporter:
             export_items = sorted(
                 self.selected_items,
                 key=lambda item: (
-                    self.recording_lookup.get(item, {}).get('date_obj', datetime.max),
+                    self.recording_lookup.get(item, {}).get(
+                        'date_obj', datetime.max.replace(tzinfo=timezone.utc)
+                    ),
                     self.recording_lookup.get(item, {}).get('title', ''),
                 ),
             )
