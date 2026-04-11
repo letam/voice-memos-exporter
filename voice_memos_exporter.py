@@ -169,7 +169,7 @@ class VoiceMemosExporter:
             cursor.execute("""
                 SELECT ZPATH, ZENCRYPTEDTITLE, ZDATE, ZDURATION 
                 FROM ZCLOUDRECORDING 
-                ORDER BY ZDATE DESC
+                ORDER BY ZDATE ASC
             """)
             
             for path, title, date, duration in cursor.fetchall():
@@ -214,7 +214,7 @@ class VoiceMemosExporter:
             cursor.execute("""
                 SELECT ZPATH, ZENCRYPTEDTITLE, ZDATE, ZDURATION 
                 FROM ZCLOUDRECORDING 
-                ORDER BY ZDATE DESC
+                ORDER BY ZDATE ASC
             """)
             
             # Clear existing items
