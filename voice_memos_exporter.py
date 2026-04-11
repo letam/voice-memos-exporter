@@ -312,11 +312,14 @@ class VoiceMemosExporter:
             # Create progress bar
             progress_window = tk.Toplevel(self.root)
             progress_window.title("Exporting...")
-            progress_window.geometry("300x150")
+            progress_window.geometry("420x180")
             progress_window.transient(self.root)
             
-            progress_label = ttk.Label(progress_window, text="Exporting recordings...")
-            progress_label.pack(pady=10)
+            progress_label = ttk.Label(progress_window, text="Preparing export...")
+            progress_label.pack(pady=(10, 5))
+
+            progress_detail_label = ttk.Label(progress_window, text="", wraplength=380)
+            progress_detail_label.pack(pady=(0, 5), padx=20)
             
             progress_var = tk.DoubleVar()
             progress_bar = ttk.Progressbar(progress_window, variable=progress_var, maximum=len(self.selected_items))
@@ -331,16 +334,22 @@ class VoiceMemosExporter:
                     self.recording_lookup.get(item, {}).get('title', ''),
                 ),
             )
-            for item in export_items:
+            total_items = len(export_items)
+            for index, item in enumerate(export_items, start=1):
                 recording = self.recording_lookup.get(item)
                 if not recording:
                     failed.append(self.tree.item(item)['values'][0])
                     progress_var.set(exported_count + len(failed))
+                    progress_label.config(text=f"Processing recording {index} of {total_items}")
+                    progress_detail_label.config(text="Skipping an item because its metadata is unavailable.")
                     progress_window.update()
                     continue
 
                 title = recording['title']
                 date_obj = recording['date_obj']
+                progress_label.config(text=f"Exporting recording {index} of {total_items}")
+                progress_detail_label.config(text=title)
+                progress_window.update()
 
                 try:
                     source_path = os.path.join(self.recordings_path, recording['path'])
@@ -367,6 +376,12 @@ class VoiceMemosExporter:
 
                 # Update progress
                 progress_var.set(exported_count + len(failed))
+                progress_label.config(
+                    text=f"Processed {exported_count + len(failed)} of {total_items} recordings"
+                )
+                progress_detail_label.config(
+                    text=f"Exported: {exported_count}    Failed: {len(failed)}"
+                )
                 progress_window.update()
 
             progress_window.destroy()
