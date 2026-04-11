@@ -324,7 +324,14 @@ class VoiceMemosExporter:
             
             exported_count = 0
             failed = []
-            for item in self.selected_items:
+            export_items = sorted(
+                self.selected_items,
+                key=lambda item: (
+                    self.recording_lookup.get(item, {}).get('date_obj', datetime.max),
+                    self.recording_lookup.get(item, {}).get('title', ''),
+                ),
+            )
+            for item in export_items:
                 recording = self.recording_lookup.get(item)
                 if not recording:
                     failed.append(self.tree.item(item)['values'][0])
